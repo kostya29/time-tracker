@@ -45,11 +45,30 @@ test('добавление сотрудника: пустое или слишк�
   assert.deepEqual((await app.get('/api/employees')).body, []);
 });
 
-test('добавление сотрудника: невидимые и управляющие символы вырезаются из имени', async (t) => {
+test('добавление сотрудника: невидимые символы вырезаются из имени, управляющие становятся пробелом', async (t) => {
   const app = await setup(t);
-  const response = await app.post('/api/employees', { name: '\u202EАнна\u0000 Смирнова\u200B' });
+  const response = await app.post('/api/employees', { name: '\u202EАнна\u0000Смирнова\u200B' });
   assert.equal(response.status, 201);
   assert.equal(response.body.name, 'Анна Смирнова');
+});
+
+test('добавление сотрудника: имя из одних хангыльских заполнителей отклоняется — они невидимы, хотя считаются буквами', async (t) => {
+  const app = await setup(t);
+  for (const name of ['\u3164', '\u115F', '\u1160', '\uFFA0', ' \u3164\u3164 ']) {
+    assert.equal((await app.post('/api/employees', { name })).status, 400, JSON.stringify(name));
+  }
+  assert.deepEqual((await app.get('/api/employees')).body, []);
+});
+
+test('табуляция, перевод строки и хангыльский заполнитель между словами становятся пробелом, а не склеивают слова', async (t) => {
+  const app = await setup(t);
+  const employee = await app.post('/api/employees', { name: 'Анна\tСмирнова' });
+  assert.equal(employee.body.name, 'Анна Смирнова');
+  for (const filler of ['\u3164', '\uFFA0']) {
+    assert.equal((await app.post('/api/employees', { name: `Иван${filler}Петров` })).body.name, 'Иван Петров', filler);
+  }
+  const started = await app.post(`/api/employees/${employee.body.id}/timer/start`, { description: 'Созвон\r\nс  заказчиком' });
+  assert.equal(started.body.description, 'Созвон с заказчиком');
 });
 
 // --- Таймер ---
@@ -128,6 +147,40 @@ test('повторный запуск таймера: таймеры разны�
   const [annaState, pavelState] = (await app.get('/api/employees')).body;
   assert.equal(annaState.activeEntry, null);
   assert.equal(pavelState.activeEntry.description, 'Тесты');
+});
+
+test('таймер: «Стоп» по устаревшему экрану не останавливает задачу, запущенную после него (409)', async (t) => {
+  const app = await setup(t);
+  const id = await addEmployee(app, 'Игорь Ветров');
+  const seen = (await app.post(`/api/employees/${id}/timer/start`, { description: 'Первая задача' })).body;
+  // Другое устройство остановило задачу, которую видит пользователь, и запустило новую
+  app.clock.advance(5 * MINUTE);
+  await app.post(`/api/employees/${id}/timer/stop`);
+  const current = (await app.post(`/api/employees/${id}/timer/start`, { description: 'Вторая задача' })).body;
+
+  app.clock.advance(MINUTE);
+  const stale = await app.post(`/api/employees/${id}/timer/stop`, { entryId: seen.id });
+  assert.equal(stale.status, 409);
+  assert.match(stale.body.error, /уже остановлена/);
+  assert.equal((await app.get('/api/employees')).body[0].activeEntry.id, current.id);
+
+  const stopped = await app.post(`/api/employees/${id}/timer/stop`, { entryId: current.id });
+  assert.equal(stopped.status, 200);
+  assert.equal(stopped.body.id, current.id);
+
+  const nothingRunning = await app.post(`/api/employees/${id}/timer/stop`, { entryId: current.id });
+  assert.equal(nothingRunning.status, 409);
+  assert.match(nothingRunning.body.error, /не запущен/);
+});
+
+test('таймер: некорректный entryId при остановке — 400', async (t) => {
+  const app = await setup(t);
+  const id = await addEmployee(app, 'Игорь Ветров');
+  await app.post(`/api/employees/${id}/timer/start`, { description: 'Задача' });
+  for (const entryId of ['1', 0, -1, 1.5, null, true]) {
+    assert.equal((await app.post(`/api/employees/${id}/timer/stop`, { entryId })).status, 400, JSON.stringify(entryId));
+  }
+  assert.notEqual((await app.get('/api/employees')).body[0].activeEntry, null);
 });
 
 test('таймер: остановка без запуска отклоняется (409)', async (t) => {
@@ -211,6 +264,26 @@ test('отчёт: идущий таймер учитывается до теку
   assert.equal(report.totalMs, 2.5 * HOUR);
   assert.equal(report.employees[0].entries[0].running, true);
   assert.equal(report.employees[0].entries[0].endedAt, null);
+});
+
+test('отчёт: время с точностью до секунды — строки складываются в итог, соседние дни — в отчёт за оба дня', async (t) => {
+  const app = await setup(t);
+  const id = await addEmployee(app, 'Анна Смирнова');
+  await work(app, id, 'Макет', '2026-12-07T09:00:00.600Z', '2026-12-07T09:10:01.200Z');
+  await work(app, id, 'Через полночь', '2026-12-07T23:59:59.700Z', '2026-12-08T00:00:02.400Z');
+  app.clock.set('2026-12-08T08:00:00.300Z');
+  await app.post(`/api/employees/${id}/timer/start`, { description: 'Идущая' });
+  app.clock.set('2026-12-08T08:30:00.800Z');
+
+  const day1 = (await app.get(reportQuery('2026-12-07T00:00:00Z', '2026-12-08T00:00:00Z'))).body;
+  const day2 = (await app.get(reportQuery('2026-12-08T00:00:00Z', '2026-12-09T00:00:00Z'))).body;
+  const both = (await app.get(reportQuery('2026-12-07T00:00:00Z', '2026-12-09T00:00:00Z'))).body;
+  for (const report of [day1, day2, both]) {
+    const entries = report.employees[0].entries;
+    assert.ok(entries.every((entry) => entry.durationMs % 1000 === 0), JSON.stringify(entries));
+    assert.equal(report.totalMs, entries.reduce((sum, entry) => sum + entry.durationMs, 0));
+  }
+  assert.deepEqual([day1.totalMs, day2.totalMs, both.totalMs], [602_000, 1_802_000, 2_404_000]);
 });
 
 test('отчёт по одному сотруднику', async (t) => {

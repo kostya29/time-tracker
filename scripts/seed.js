@@ -29,7 +29,8 @@ if (count > 0 && !reset) {
   process.exit(1);
 }
 
-const now = Date.now();
+// Как и сервер, сид хранит время с точностью до секунды
+const now = Math.floor(Date.now() / 1000) * 1000;
 const insertEmployee = db.prepare('INSERT INTO employees (name, created_at) VALUES (?, ?) RETURNING id');
 const insertEntry = db.prepare(
   'INSERT INTO time_entries (employee_id, description, started_at, ended_at) VALUES (?, ?, ?, ?)',

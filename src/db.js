@@ -31,5 +31,9 @@ export function openDatabase(path) {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  // Время хранится с точностью до секунды. Записи прежних версий с миллисекундами округляются вниз один раз;
+  // порядок начала и конца при этом сохраняется, поэтому CHECK не нарушается
+  db.exec(`UPDATE time_entries SET started_at = started_at - started_at % 1000, ended_at = ended_at - ended_at % 1000
+           WHERE started_at % 1000 <> 0 OR ended_at % 1000 <> 0`);
   return db;
 }

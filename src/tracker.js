@@ -5,6 +5,8 @@ const SQLITE_CONSTRAINT_UNIQUE = 2067;
 const MAX_NAME_LENGTH = 100;
 const MAX_DESCRIPTION_LENGTH = 500;
 const ENTRY_COLUMNS = 'id, employee_id, description, started_at, ended_at';
+// Запись пересекает полуинтервал [from, to); идущий таймер длится до now
+const IN_PERIOD = 'started_at < :to AND COALESCE(ended_at, :now) > :from';
 
 /** Бизнес-логика учёта времени поверх SQLite. Текущее время передаётся параметром now, чтобы тесты им управляли. */
 export function createTracker(db) {
@@ -15,19 +17,22 @@ export function createTracker(db) {
     countEmployees: db.prepare('SELECT COUNT(*) AS count FROM employees'),
     countEntries: db.prepare('SELECT COUNT(*) AS count FROM time_entries'),
     runningEntries: db.prepare(`SELECT ${ENTRY_COLUMNS} FROM time_entries WHERE ended_at IS NULL`),
+    runningEntryOf: db.prepare('SELECT id FROM time_entries WHERE employee_id = ? AND ended_at IS NULL'),
     insertEntry: db.prepare(
       `INSERT INTO time_entries (employee_id, description, started_at) VALUES (?, ?, ?) RETURNING ${ENTRY_COLUMNS}`,
     ),
-    // MAX защищает CHECK (ended_at >= started_at), если системные часы откатились назад
+    // MAX защищает CHECK (ended_at >= started_at), если системные часы откатились назад.
+    // entryId — запись, которую видит пользователь: другую задачу, запущенную после неё, «Стоп» не тронет
     stopEntry: db.prepare(
-      `UPDATE time_entries SET ended_at = MAX(?, started_at)
-       WHERE employee_id = ? AND ended_at IS NULL RETURNING ${ENTRY_COLUMNS}`,
+      `UPDATE time_entries SET ended_at = MAX(:now, started_at)
+       WHERE employee_id = :employeeId AND ended_at IS NULL AND (:entryId IS NULL OR id = :entryId)
+       RETURNING ${ENTRY_COLUMNS}`,
     ),
-    // Запись пересекает полуинтервал [from, to); идущий таймер длится до now
-    entriesInPeriod: db.prepare(
+    entriesInPeriod: db.prepare(`SELECT ${ENTRY_COLUMNS} FROM time_entries WHERE ${IN_PERIOD} ORDER BY started_at, id`),
+    // Отдельный запрос, чтобы отчёт по сотруднику шёл по индексу (employee_id, started_at), а не по всей таблице
+    employeeEntriesInPeriod: db.prepare(
       `SELECT ${ENTRY_COLUMNS} FROM time_entries
-       WHERE started_at < :to AND COALESCE(ended_at, :now) > :from
-         AND (:employeeId IS NULL OR employee_id = :employeeId)
+       WHERE employee_id = :employeeId AND ${IN_PERIOD}
        ORDER BY started_at, id`,
     ),
   };
@@ -81,10 +86,14 @@ export function createTracker(db) {
       }
     },
 
-    stopTimer(employeeId, now) {
-      const row = sql.stopEntry.get(now, employeeId);
+    /** entryId = null — остановить любую идущую запись сотрудника. */
+    stopTimer(employeeId, entryId, now) {
+      const row = sql.stopEntry.get({ now, employeeId, entryId });
       if (!row) {
         requireEmployee(employeeId);
+        if (entryId !== null && sql.runningEntryOf.get(employeeId)) {
+          throw new HttpError(409, 'Эта задача уже остановлена, у сотрудника идёт другая');
+        }
         throw new HttpError(409, 'Таймер не запущен');
       }
       const entry = toEntry(row);
@@ -94,7 +103,11 @@ export function createTracker(db) {
     getReport(period, employeeId, now) {
       const employees = employeeId === null ? sql.allEmployees.all() : [requireEmployee(employeeId)];
       const byEmployee = new Map(employees.map(({ id, name }) => [id, { id, name, totalMs: 0, entries: [] }]));
-      const rows = sql.entriesInPeriod.all({ from: period.from, to: period.to, now, employeeId });
+      const { from, to } = period;
+      const rows =
+        employeeId === null
+          ? sql.entriesInPeriod.all({ from, to, now })
+          : sql.employeeEntriesInPeriod.all({ from, to, now, employeeId });
 
       for (const row of rows) {
         const entry = toEntry(row);
@@ -123,11 +136,16 @@ export function createTracker(db) {
   };
 }
 
-// Управляющие символы, невидимые пробелы и символы смены направления текста: trim() их не убирает
-const INVISIBLE_CHARACTERS = /[\p{Cc}\u200B\u202A-\u202E\u2066-\u2069\uFEFF]/gu;
+// Невидимые символы, которые trim() не убирает: пробел нулевой ширины и смена направления текста.
+// ZWJ и ZWNJ не трогаем: они нужны в персидских и индийских именах
+const INVISIBLE_CHARACTERS = /[\u200B\u202A-\u202E\u2066-\u2069\uFEFF]/gu;
+// Становятся одним пробелом, чтобы не склеивать слова: пробелы, табуляция, перевод строки, другие управляющие символы
+// и хангыльские заполнители — они выглядят как пробел, хотя Unicode считает их буквами
+const SPACES_AND_CONTROLS = /[\s\p{Cc}\u115F\u1160\u3164\uFFA0]+/gu;
 
 function cleanText(value, maxLength, emptyMessage, tooLongMessage) {
-  const text = typeof value === 'string' ? value.replace(INVISIBLE_CHARACTERS, '').trim() : '';
+  const text =
+    typeof value === 'string' ? value.replace(INVISIBLE_CHARACTERS, '').replace(SPACES_AND_CONTROLS, ' ').trim() : '';
   if (!/[\p{L}\p{N}]/u.test(text)) throw new HttpError(400, emptyMessage);
   if (text.length > maxLength) throw new HttpError(400, tooLongMessage);
   return text;

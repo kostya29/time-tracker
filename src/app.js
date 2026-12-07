@@ -11,6 +11,8 @@ export const DEMO_LIMITS = { maxEmployees: 50, maxEntries: 2000 };
 /** HTTP-слой: разбирает запросы, вызывает трекер и превращает ошибки в JSON-ответы. demoLimits = null — обычный режим. */
 export function createApp({ db, now = Date.now, demoLimits = null }) {
   const tracker = createTracker(db);
+  // Время с точностью до секунды, как его показывает интерфейс: тогда строки отчёта точно складываются в итог
+  const currentTime = () => Math.floor(now() / 1000) * 1000;
   const app = express();
 
   app.disable('x-powered-by');
@@ -30,7 +32,7 @@ export function createApp({ db, now = Date.now, demoLimits = null }) {
   });
 
   app.get('/api/employees', (req, res) => {
-    res.json(tracker.listEmployees(now()));
+    res.json(tracker.listEmployees(currentTime()));
   });
 
   app.post('/api/employees', (req, res) => {
@@ -38,7 +40,7 @@ export function createApp({ db, now = Date.now, demoLimits = null }) {
       throw new HttpError(409, `В демо можно добавить не больше ${demoLimits.maxEmployees} сотрудников`);
     }
     const { name } = req.body ?? {};
-    res.status(201).json(tracker.addEmployee(name, now()));
+    res.status(201).json(tracker.addEmployee(name, currentTime()));
   });
 
   app.post('/api/employees/:id/timer/start', (req, res) => {
@@ -46,11 +48,16 @@ export function createApp({ db, now = Date.now, demoLimits = null }) {
       throw new HttpError(409, 'В демо достигнут лимит записей. Данные демо сбрасываются каждую ночь');
     }
     const { description } = req.body ?? {};
-    res.status(201).json(tracker.startTimer(employeeIdFromPath(req.params.id), description, now()));
+    res.status(201).json(tracker.startTimer(employeeIdFromPath(req.params.id), description, currentTime()));
   });
 
   app.post('/api/employees/:id/timer/stop', (req, res) => {
-    res.json(tracker.stopTimer(employeeIdFromPath(req.params.id), now()));
+    const employeeId = employeeIdFromPath(req.params.id);
+    const { entryId } = req.body ?? {};
+    if (entryId !== undefined && !(Number.isSafeInteger(entryId) && entryId > 0)) {
+      throw new HttpError(400, 'Некорректный entryId');
+    }
+    res.json(tracker.stopTimer(employeeId, entryId ?? null, currentTime()));
   });
 
   app.get('/api/report', (req, res) => {
@@ -61,7 +68,7 @@ export function createApp({ db, now = Date.now, demoLimits = null }) {
       id = parseId(employeeId);
       if (id === null) throw new HttpError(400, 'Некорректный employeeId');
     }
-    res.json(tracker.getReport(period, id, now()));
+    res.json(tracker.getReport(period, id, currentTime()));
   });
 
   app.use('/api', (req, res) => {

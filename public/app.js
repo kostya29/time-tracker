@@ -15,16 +15,25 @@ const ui = {
 let employees = [];
 let employeesLoadedAt = 0;
 let employeesRequest = 0;
+let reportRequest = 0;
 let reportQuery = null; // параметры показанного отчёта; null — отчёт ещё не показывали
 
 async function api(method, path, body) {
-  const response = await fetch(path, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error ?? `Ошибка сервера (${response.status})`);
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    // Текст ошибки fetch («Failed to fetch») зависит от браузера и не по-русски
+    throw new Error('Нет связи с сервером. Проверьте подключение и повторите');
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error ?? `Ошибка сервера (${response.status})`);
+  // Вместо API ответила чужая страница, например вход в сеть Wi-Fi
+  if (data === null) throw new Error('Неожиданный ответ сервера. Обновите страницу');
   return data;
 }
 
@@ -54,18 +63,29 @@ async function loadEmployees() {
   renderEmployeeOptions();
 }
 
+const DESCRIPTION_INPUT = '.timer-form:not([hidden]) input';
+// Блок задачи, а не «Стоп»: Enter и пробел на нём ничего не делают, поэтому лишнее нажатие задачу не остановит
+const RUNNING_BLOCK = '.timer-running:not([hidden])';
+
 function renderEmployees() {
-  // Список перерисовывается целиком, поэтому набранные, но не отправленные описания и фокус переносятся в новые строки
+  // Список перерисовывается целиком, поэтому набранные, но не отправленные описания и фокус переносятся в новые строки.
+  // Фокус — только в элемент того же вида: если поле исчезло (таймер запустили на другом устройстве), то никуда
   const drafts = new Map();
   for (const input of ui.employees.querySelectorAll('input[name="description"]')) {
     drafts.set(input.closest('.employee').dataset.id, input.value);
   }
-  const focusedId = document.activeElement?.closest('.employee')?.dataset.id;
+  const focused = document.activeElement;
+  const focusedId = focused?.closest('.employee')?.dataset.id;
+  const focusedSelector = focused?.closest('.timer-running') ? RUNNING_BLOCK : DESCRIPTION_INPUT;
 
   ui.employees.replaceChildren(...employees.map((employee) => renderEmployee(employee, drafts.get(String(employee.id)))));
   ui.noEmployees.hidden = employees.length > 0;
-  if (focusedId) ui.employees.querySelector(`.employee[data-id="${focusedId}"] .timer-form:not([hidden]) input`)?.focus();
+  if (focusedId) focusInRow(focusedId, focusedSelector);
   updateClocks();
+}
+
+function focusInRow(id, ...selectors) {
+  ui.employees.querySelector(`.employee[data-id="${id}"]`)?.querySelector(selectors.join(', '))?.focus();
 }
 
 function renderEmployee(employee, draft = '') {
@@ -81,8 +101,10 @@ function renderEmployee(employee, draft = '') {
     running.querySelector('.task').textContent = employee.activeEntry.description;
     running.querySelector('.clock').dataset.elapsed = employee.activeEntry.elapsedMs;
     const stopButton = running.querySelector('.stop');
+    // Сервер остановит только ту задачу, что на экране, а не запущенную после неё на другом устройстве
+    const body = { entryId: employee.activeEntry.id };
     stopButton.addEventListener('click', () =>
-      runAction(stopButton, () => api('POST', `/api/employees/${employee.id}/timer/stop`)),
+      runAction(stopButton, () => api('POST', `/api/employees/${employee.id}/timer/stop`, body)),
     );
   } else {
     startForm.elements.description.value = draft;
@@ -111,6 +133,11 @@ function updateClocks() {
  * Состояние перечитывается всегда: при ошибке (например, таймер уже запущен в другой вкладке) тоже.
  */
 async function runAction(button, action) {
+  // Заблокированная кнопка теряет фокус. Возвращаем его только после действия с клавиатуры: на телефоне иначе
+  // после «Стоп» фокус ушёл бы в поле и выскочила бы клавиатура
+  const scope = button.closest('.employee') ?? button.form;
+  const fromKeyboard = Boolean(scope?.contains(document.activeElement) && document.activeElement.matches(':focus-visible'));
+  const rowId = button.closest('.employee')?.dataset.id;
   button.disabled = true;
   showMessage('');
   try {
@@ -120,6 +147,10 @@ async function runAction(button, action) {
   }
   await refresh();
   button.disabled = false;
+  // Если за время запроса пользователь перешёл в другое поле, фокус не отбираем
+  if (!fromKeyboard || document.activeElement !== document.body) return;
+  if (button.isConnected) button.focus();
+  else if (rowId) focusInRow(rowId, DESCRIPTION_INPUT, RUNNING_BLOCK);
 }
 
 async function refresh() {
@@ -160,9 +191,16 @@ function readReportForm() {
   return params.toString();
 }
 
-// Обновления после действий с таймером повторяют уже показанный отчёт и не подхватывают неприменённые правки формы
+// Обновления после действий с таймером повторяют уже показанный отчёт и не подхватывают неприменённые правки формы.
+// Ответы могут прийти не по порядку: показываем отчёт и ошибку только самого свежего запроса
 async function loadReport() {
-  renderReport(await api('GET', `/api/report?${reportQuery}`));
+  const request = ++reportRequest;
+  try {
+    const report = await api('GET', `/api/report?${reportQuery}`);
+    if (request === reportRequest) renderReport(report);
+  } catch (error) {
+    if (request === reportRequest) throw error;
+  }
 }
 
 const formatTime = (ms) =>
@@ -241,6 +279,8 @@ ui.reportForm.addEventListener('submit', async (event) => {
     reportQuery = readReportForm();
     await loadReport();
   } catch (error) {
+    // Ответ на ещё идущий прежний запрос не должен вернуть очищенный отчёт
+    reportRequest++;
     reportQuery = null;
     ui.report.replaceChildren();
     showMessage(error.message);

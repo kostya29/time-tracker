@@ -25,6 +25,14 @@ test('период: начало должно быть раньше конца, 
   assert.throws(() => parsePeriod(undefined, from), { status: 400 });
 });
 
+test('период: доли секунды отбрасываются — отчёт считается в целых секундах', () => {
+  assert.deepEqual(parsePeriod('2026-12-07T09:00:00.500Z', '2026-12-07T10:00:00.700Z'), {
+    from: Date.UTC(2026, 11, 7, 9),
+    to: Date.UTC(2026, 11, 7, 10),
+  });
+  assert.throws(() => parsePeriod('2026-12-07T09:00:00.200Z', '2026-12-07T09:00:00.700Z'), { status: 400 });
+});
+
 test('длительность: запись внутри периода учитывается целиком', () => {
   const period = { from: 0, to: 10 * HOUR };
   assert.equal(durationWithin({ startedAt: 1 * HOUR, endedAt: 3 * HOUR }, period, 20 * HOUR), 2 * HOUR);

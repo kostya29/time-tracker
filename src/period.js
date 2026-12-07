@@ -23,13 +23,15 @@ export function parseInstant(value) {
   return Date.parse(value);
 }
 
-/** Период отчёта — полуинтервал [from, to) в миллисекундах UTC. */
+/** Период отчёта — полуинтервал [from, to) в миллисекундах UTC, с точностью до секунды, как и время записей. */
 export function parsePeriod(fromValue, toValue) {
-  const from = parseInstant(fromValue);
-  const to = parseInstant(toValue);
-  if (from === null || to === null) {
+  const fromMs = parseInstant(fromValue);
+  const toMs = parseInstant(toValue);
+  if (fromMs === null || toMs === null) {
     throw new HttpError(400, 'Укажите период: from и to в формате ISO 8601 с часовым поясом, например 2026-12-01T00:00:00Z');
   }
+  const from = Math.floor(fromMs / 1000) * 1000;
+  const to = Math.floor(toMs / 1000) * 1000;
   if (from >= to) throw new HttpError(400, 'Начало периода должно быть раньше конца');
   // Лишний час — на переход на зимнее время внутри периода
   if (to - from > MAX_PERIOD_DAYS * DAY_MS + HOUR_MS) {

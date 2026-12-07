@@ -93,6 +93,10 @@ select {
   padding-right: 34px;
   background: #fff url('chevron-down.svg') no-repeat right 12px center / 12px 8px;
   cursor: pointer;
+  /* Ширину выпадающего списка задаёт самое длинное имя; без ограничения оно растягивает форму и страницу.
+     Предел без процентов: процент от метки, ширина которой сама зависит от списка, браузер не учитывает */
+  max-width: 20rem;
+  text-overflow: ellipsis;
 }
 
 button {
@@ -100,6 +104,11 @@ button {
   border-color: var(--accent);
   color: #fff;
   cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 button.stop {
@@ -125,6 +134,19 @@ button.stop {
 
 .employee-name {
   font-weight: 600;
+}
+
+/* Длинные слова без пробелов (ссылки, номера задач) переносятся, а не раздвигают страницу */
+.employee-name,
+.timer-running .task,
+.employee-report h3 {
+  overflow-wrap: anywhere;
+}
+
+/* В таблице мягче: anywhere разрешил бы браузеру рвать и обычные слова, чтобы сузить колонку.
+   Слишком длинное слово растянет таблицу, но она прокручивается внутри себя */
+td:first-child {
+  overflow-wrap: break-word;
 }
 
 .timer-running {
@@ -206,9 +228,12 @@ th:last-child {
     font-size: 0.9rem;
   }
 
+  /* min-width: 0 — иначе поле даты в Chrome не уже 166 px и на экране 320 px поля налезают друг на друга */
   .report-form input,
   .report-form select {
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
     color: var(--text);
     font-size: 1rem;
   }

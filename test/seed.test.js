@@ -39,9 +39,11 @@ test('сид: вымышленные сотрудники, записи за н�
             COUNT(*) AS entries,
             SUM(ended_at IS NULL) AS running,
             MAX(COALESCE(ended_at, started_at)) AS latest,
-            MIN(started_at) AS earliest
+            MIN(started_at) AS earliest,
+            SUM(started_at % 1000 <> 0 OR COALESCE(ended_at, 0) % 1000 <> 0) AS fractional
      FROM time_entries`,
   );
+  assert.equal(stats.fractional, 0, 'время в базе — целые секунды');
   assert.equal(stats.employees, 4);
   assert.ok(stats.entries >= 20, `записей: ${stats.entries}`);
   assert.equal(stats.running, 1);
