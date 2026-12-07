@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Учёт рабочего времени</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <p id="demo-banner" class="banner" hidden>
+      Демо: данные вымышленные и сбрасываются каждую ночь. Не вводите реальные имена и данные.
+    </p>
+
+    <main>
+      <h1>Учёт рабочего времени</h1>
+      <p id="message" class="message" role="alert" hidden></p>
+
+      <section aria-labelledby="employees-title">
+        <h2 id="employees-title">Сотрудники</h2>
+        <form id="employee-form" class="inline-form">
+          <input name="name" placeholder="Имя сотрудника" maxlength="100" required aria-label="Имя сотрудника" />
+          <button type="submit">Добавить</button>
+        </form>
+        <p id="no-employees" class="muted" hidden>Сотрудников пока нет — добавьте первого.</p>
+        <ul id="employees" class="employees"></ul>
+      </section>
+
+      <section aria-labelledby="report-title">
+        <h2 id="report-title">Отчёт за период</h2>
+        <form id="report-form" class="inline-form">
+          <label>С <input type="date" name="from" required /></label>
+          <label>По <input type="date" name="to" required /></label>
+          <label>
+            Сотрудник
+            <select name="employeeId">
+              <option value="">Все сотрудники</option>
+            </select>
+          </label>
+          <button type="submit">Показать</button>
+        </form>
+        <div id="report"></div>
+      </section>
+    </main>
+
+    <template id="employee-template">
+      <li class="employee">
+        <span class="employee-name"></span>
+        <form class="timer-form inline-form" data-state="idle">
+          <input name="description" placeholder="Описание задачи" maxlength="500" required aria-label="Описание задачи" />
+          <button type="submit">Старт</button>
+        </form>
+        <div class="timer-running" data-state="running" hidden>
+          <span class="task"></span>
+          <span class="clock" aria-live="off"></span>
+          <button type="button" class="stop">Стоп</button>
+        </div>
+      </li>
+    </template>
+  </body>
+</html>
