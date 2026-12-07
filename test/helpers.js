@@ -33,6 +33,7 @@ export async function startTestApp({ now = Date.parse('2026-12-07T09:00:00Z'), d
   return {
     db,
     clock,
+    baseUrl,
     request,
     get: (path) => request('GET', path),
     post: (path, body) => request('POST', path, body),

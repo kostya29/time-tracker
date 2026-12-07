@@ -310,6 +310,43 @@ test('обычный режим: без демо-ограничений', async 
   assert.deepEqual((await app.get('/api/config')).body, { demo: false });
 });
 
+test('слишком большой запрос — 413, неподдерживаемая кодировка — 415, ответы в JSON', async (t) => {
+  const app = await setup(t);
+  const huge = await app.post('/api/employees', { name: 'я'.repeat(20_000) });
+  assert.equal(huge.status, 413);
+  assert.match(huge.body.error, /Слишком большой/);
+
+  const response = await fetch(`${app.baseUrl}/api/employees`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=koi8-r' },
+    body: '{"name":"Анна"}',
+  });
+  assert.equal(response.status, 415);
+  assert.deepEqual(await response.json(), { error: 'Некорректный запрос' });
+});
+
+test('неожиданная ошибка базы при запуске таймера — 500, а не «таймер уже запущен»', async (t) => {
+  const app = await setup(t);
+  const id = await addEmployee(app, 'Павел Орлов');
+  app.db.exec("CREATE TRIGGER broken BEFORE INSERT ON time_entries BEGIN SELECT RAISE(ABORT, 'сбой'); END");
+  const logged = t.mock.method(console, 'error', () => {});
+
+  const response = await app.post(`/api/employees/${id}/timer/start`, { description: 'Задача' });
+  assert.equal(response.status, 500);
+  assert.deepEqual(response.body, { error: 'Внутренняя ошибка сервера' });
+  assert.equal(logged.mock.callCount(), 1);
+});
+
+test('страница отдаётся с заголовками безопасности', async (t) => {
+  const app = await setup(t);
+  const response = await fetch(`${app.baseUrl}/`);
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /<title>Учёт рабочего времени<\/title>/);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('content-security-policy'), "default-src 'self'; frame-ancestors 'none'");
+  assert.equal(response.headers.get('x-powered-by'), null);
+});
+
 test('неизвестный адрес API — 404 в JSON', async (t) => {
   const app = await setup(t);
   const response = await app.get('/api/unknown');

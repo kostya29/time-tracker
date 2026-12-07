@@ -2,48 +2,28 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:net';
+import { createTempDbPath, SERVER_SCRIPT, startServerProcess } from './server-process.js';
 
-const SERVER = fileURLToPath(new URL('../src/server.js', import.meta.url));
-
-/** Запускает настоящий сервер отдельным процессом той же версии Node и ждёт строку с портом. */
 async function startServer(t, dbPath) {
-  const child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, DB_PATH: dbPath, PORT: '0', DEMO_MODE: '' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const server = await startServerProcess({ dbPath });
   // Если тест упадёт раньше, чем остановит сервер, процесс всё равно будет убит и node --test не зависнет
-  t.after(() => child.kill('SIGKILL'));
-  let output = '';
-  const port = await new Promise((resolve, reject) => {
-    child.stderr.on('data', (chunk) => {
-      output += chunk;
-    });
-    child.stdout.on('data', (chunk) => {
-      output += chunk;
-      const match = /localhost:(\d+)/.exec(output);
-      if (match) resolve(Number(match[1]));
-    });
-    child.on('exit', (code) => reject(new Error(`сервер завершился с кодом ${code}: ${output}`)));
-  });
+  t.after(() => server.stop());
   const call = async (method, path, body) => {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+    const response = await fetch(server.url + path, {
       method,
       headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
     });
     return { status: response.status, body: await response.json() };
   };
-  return { child, call };
+  return { ...server, call };
 }
 
 function tempDbPath(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'time-tracker-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
-  return join(dir, 'nested', 'timetracker.db');
+  const { dbPath, remove } = createTempDbPath();
+  t.after(remove);
+  return dbPath;
 }
 
 test('сохранение данных после перезапуска: сотрудник и идущий таймер переживают аварийное завершение', async (t) => {
@@ -52,8 +32,7 @@ test('сохранение данных после перезапуска: со�
   const first = await startServer(t, dbPath);
   const { body: employee } = await first.call('POST', '/api/employees', { name: 'Анна Смирнова' });
   assert.equal((await first.call('POST', `/api/employees/${employee.id}/timer/start`, { description: 'Отчёт' })).status, 201);
-  first.child.kill('SIGKILL');
-  await once(first.child, 'exit');
+  await first.stop();
 
   const second = await startServer(t, dbPath);
   const [restored] = (await second.call('GET', '/api/employees')).body;
@@ -65,8 +44,7 @@ test('сохранение данных после перезапуска: со�
   assert.ok(stopped.body.durationMs >= 0);
 
   // Останавливаем до удаления временной папки: в Windows открытый файл базы не удалить
-  second.child.kill('SIGKILL');
-  await once(second.child, 'exit');
+  await second.stop();
 });
 
 test('сервер штатно завершается по SIGTERM', { skip: process.platform === 'win32' && 'в Windows нет POSIX-сигналов' }, async (t) => {
@@ -74,4 +52,22 @@ test('сервер штатно завершается по SIGTERM', { skip: pr
   server.child.kill('SIGTERM');
   const [code] = await once(server.child, 'exit');
   assert.equal(code, 0);
+});
+
+test('сервер: занятый порт — понятное сообщение и код выхода 1', async (t) => {
+  const blocker = createServer().listen(0);
+  await once(blocker, 'listening');
+  t.after(() => blocker.close());
+
+  const child = spawn(process.execPath, [SERVER_SCRIPT], {
+    env: { ...process.env, DB_PATH: tempDbPath(t), PORT: String(blocker.address().port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const [code] = await once(child, 'exit');
+  assert.equal(code, 1);
+  assert.match(stderr, /Не удалось запустить сервер на порту \d+: .*EADDRINUSE/);
 });
