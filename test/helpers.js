@@ -6,7 +6,7 @@ export const MINUTE = 60 * 1000;
 export const HOUR = 60 * MINUTE;
 
 /** Поднимает приложение на свободном порту с базой в памяти и управляемыми часами. */
-export async function startTestApp({ now = Date.parse('2026-12-07T09:00:00Z'), demo = false } = {}) {
+export async function startTestApp({ now = Date.parse('2026-12-07T09:00:00Z'), demoLimits = null } = {}) {
   const db = openDatabase(':memory:');
   const clock = {
     now,
@@ -17,7 +17,7 @@ export async function startTestApp({ now = Date.parse('2026-12-07T09:00:00Z'), d
       clock.now += ms;
     },
   };
-  const server = createApp({ db, now: () => clock.now, demo }).listen(0, '127.0.0.1');
+  const server = createApp({ db, now: () => clock.now, demoLimits }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 

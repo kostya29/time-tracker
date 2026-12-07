@@ -5,10 +5,11 @@ import { parsePeriod } from './period.js';
 import { createTracker } from './tracker.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
-const DEMO_MAX_EMPLOYEES = 50;
+// Публичное демо открыто на запись всем, поэтому объём данных в нём ограничен (а ночью данные сбрасываются)
+export const DEMO_LIMITS = { maxEmployees: 50, maxEntries: 2000 };
 
-/** HTTP-слой: разбирает запросы, вызывает трекер и превращает ошибки в JSON-ответы. */
-export function createApp({ db, now = Date.now, demo = false }) {
+/** HTTP-слой: разбирает запросы, вызывает трекер и превращает ошибки в JSON-ответы. demoLimits = null — обычный режим. */
+export function createApp({ db, now = Date.now, demoLimits = null }) {
   const tracker = createTracker(db);
   const app = express();
 
@@ -25,7 +26,7 @@ export function createApp({ db, now = Date.now, demo = false }) {
   app.use(express.static(PUBLIC_DIR));
 
   app.get('/api/config', (req, res) => {
-    res.json({ demo });
+    res.json({ demo: demoLimits !== null });
   });
 
   app.get('/api/employees', (req, res) => {
@@ -33,14 +34,17 @@ export function createApp({ db, now = Date.now, demo = false }) {
   });
 
   app.post('/api/employees', (req, res) => {
-    if (demo && tracker.countEmployees() >= DEMO_MAX_EMPLOYEES) {
-      throw new HttpError(409, `В демо можно добавить не больше ${DEMO_MAX_EMPLOYEES} сотрудников`);
+    if (demoLimits && tracker.countEmployees() >= demoLimits.maxEmployees) {
+      throw new HttpError(409, `В демо можно добавить не больше ${demoLimits.maxEmployees} сотрудников`);
     }
     const { name } = req.body ?? {};
     res.status(201).json(tracker.addEmployee(name, now()));
   });
 
   app.post('/api/employees/:id/timer/start', (req, res) => {
+    if (demoLimits && tracker.countEntries() >= demoLimits.maxEntries) {
+      throw new HttpError(409, 'В демо достигнут лимит записей. Данные демо сбрасываются каждую ночь');
+    }
     const { description } = req.body ?? {};
     res.status(201).json(tracker.startTimer(employeeIdFromPath(req.params.id), description, now()));
   });

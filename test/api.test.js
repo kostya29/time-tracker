@@ -284,11 +284,23 @@ test('отчёт: некорректный период или сотрудни�
 
 // --- Прочее ---
 
-test('демо-режим: сообщается клиенту и ограничивает число сотрудников', async (t) => {
-  const app = await setup(t, { demo: true });
+test('демо-режим: сообщается клиенту и ограничивает число сотрудников и записей', async (t) => {
+  const app = await setup(t, { demoLimits: { maxEmployees: 2, maxEntries: 2 } });
   assert.deepEqual((await app.get('/api/config')).body, { demo: true });
-  for (let i = 1; i <= 50; i++) await addEmployee(app, `Сотрудник ${i}`);
-  assert.equal((await app.post('/api/employees', { name: 'Сотрудник 51' })).status, 409);
+  const id = await addEmployee(app, 'Сотрудник 1');
+  await addEmployee(app, 'Сотрудник 2');
+  assert.equal((await app.post('/api/employees', { name: 'Сотрудник 3' })).status, 409);
+
+  await work(app, id, 'Задача 1', '2026-12-07T09:00:00Z', '2026-12-07T09:10:00Z');
+  await work(app, id, 'Задача 2', '2026-12-07T09:20:00Z', '2026-12-07T09:30:00Z');
+  const third = await app.post(`/api/employees/${id}/timer/start`, { description: 'Задача 3' });
+  assert.equal(third.status, 409);
+  assert.match(third.body.error, /лимит записей/);
+});
+
+test('обычный режим: без демо-ограничений', async (t) => {
+  const app = await setup(t);
+  assert.deepEqual((await app.get('/api/config')).body, { demo: false });
 });
 
 test('неизвестный адрес API — 404 в JSON', async (t) => {

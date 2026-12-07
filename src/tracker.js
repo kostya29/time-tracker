@@ -13,6 +13,7 @@ export function createTracker(db) {
     findEmployee: db.prepare('SELECT id, name FROM employees WHERE id = ?'),
     allEmployees: db.prepare('SELECT id, name FROM employees ORDER BY id'),
     countEmployees: db.prepare('SELECT COUNT(*) AS count FROM employees'),
+    countEntries: db.prepare('SELECT COUNT(*) AS count FROM time_entries'),
     runningEntries: db.prepare(`SELECT ${ENTRY_COLUMNS} FROM time_entries WHERE ended_at IS NULL`),
     insertEntry: db.prepare(
       `INSERT INTO time_entries (employee_id, description, started_at) VALUES (?, ?, ?) RETURNING ${ENTRY_COLUMNS}`,
@@ -40,6 +41,10 @@ export function createTracker(db) {
   return {
     countEmployees() {
       return sql.countEmployees.get().count;
+    },
+
+    countEntries() {
+      return sql.countEntries.get().count;
     },
 
     addEmployee(name, now) {
