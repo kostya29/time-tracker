@@ -167,11 +167,20 @@ test('сервер: некорректный PORT — понятное сооб�
 });
 
 test('сервер: пустой PORT — порт по умолчанию 3000, а не случайный', { timeout: 15_000 }, async (t) => {
+  const { dbPath, remove } = createTempDbPath();
   const child = spawn(process.execPath, [SERVER_SCRIPT], {
-    env: { ...process.env, DB_PATH: tempDbPath(t), PORT: '' },
+    env: { ...process.env, DB_PATH: dbPath, PORT: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  t.after(() => child.kill('SIGKILL'));
+  // Сначала остановить сервер, потом удалять папку: в Windows открытый файл базы не удалить, а упавшая очистка
+  // оставила бы живой сервер, и прогон тестов не завершился бы
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+      await once(child, 'exit');
+    }
+    remove();
+  });
   // Порт 3000 может быть занят другим процессом: тогда сервер сообщит, что не смог занять именно 3000
   let output = '';
   const port = await new Promise((resolve, reject) => {
