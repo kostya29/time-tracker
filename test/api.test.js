@@ -36,13 +36,20 @@ test('добавление сотрудника: появляется в спи�
 
 test('добавление сотрудника: пустое или слишком длинное имя отклоняется (400)', async (t) => {
   const app = await setup(t);
-  for (const body of [{ name: '' }, { name: '   ' }, { name: 42 }, {}, { name: 'я'.repeat(101) }]) {
+  for (const body of [{ name: '' }, { name: '   ' }, { name: 42 }, {}, { name: 'я'.repeat(101) }, { name: '\u200B' }, { name: '!!!' }]) {
     const response = await app.post('/api/employees', body);
     assert.equal(response.status, 400, JSON.stringify(body));
     assert.ok(response.body.error);
   }
   assert.equal((await app.post('/api/employees')).status, 400, 'запрос без тела');
   assert.deepEqual((await app.get('/api/employees')).body, []);
+});
+
+test('добавление сотрудника: невидимые и управляющие символы вырезаются из имени', async (t) => {
+  const app = await setup(t);
+  const response = await app.post('/api/employees', { name: '\u202EАнна\u0000 Смирнова\u200B' });
+  assert.equal(response.status, 201);
+  assert.equal(response.body.name, 'Анна Смирнова');
 });
 
 // --- Таймер ---

@@ -8,7 +8,12 @@ const port = Number(process.env.PORT ?? 3000);
 const db = openDatabase(dbPath);
 const app = createApp({ db, demoLimits: process.env.DEMO_MODE === '1' ? DEMO_LIMITS : null });
 
-const server = app.listen(port, () => {
+// Express 5 передаёт ошибку запуска (например, занятый порт) в этот колбэк
+const server = app.listen(port, (error) => {
+  if (error) {
+    console.error(`Не удалось запустить сервер на порту ${port}: ${error.message}`);
+    process.exit(1);
+  }
   console.log(`Учёт рабочего времени: http://localhost:${server.address().port}`);
 });
 

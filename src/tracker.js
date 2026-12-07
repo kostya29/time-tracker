@@ -123,9 +123,12 @@ export function createTracker(db) {
   };
 }
 
+// Управляющие символы, невидимые пробелы и символы смены направления текста: trim() их не убирает
+const INVISIBLE_CHARACTERS = /[\p{Cc}\u200B\u202A-\u202E\u2066-\u2069\uFEFF]/gu;
+
 function cleanText(value, maxLength, emptyMessage, tooLongMessage) {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text) throw new HttpError(400, emptyMessage);
+  const text = typeof value === 'string' ? value.replace(INVISIBLE_CHARACTERS, '').trim() : '';
+  if (!/[\p{L}\p{N}]/u.test(text)) throw new HttpError(400, emptyMessage);
   if (text.length > maxLength) throw new HttpError(400, tooLongMessage);
   return text;
 }
