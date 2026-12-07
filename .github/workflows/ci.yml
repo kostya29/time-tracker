@@ -24,3 +24,22 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+
+  e2e:
+    name: E2E в Chrome (экран и телефон)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # Google Chrome на раннере уже установлен, Playwright использует его (channel: 'chrome')
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
