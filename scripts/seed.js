@@ -39,18 +39,18 @@ db.exec('BEGIN');
 try {
   if (reset) db.exec('DELETE FROM time_entries; DELETE FROM employees;');
   const ids = EMPLOYEES.map((name) => insertEmployee.get(name, now - 7 * 24 * HOUR).id);
-  let task = 0;
 
-  // Прошлые будние дни: у каждого сотрудника две задачи, утром и после обеда
+  // Прошлые будние дни: у каждого сотрудника две задачи, утром и после обеда; набор задач сдвигается день ото дня
   for (let daysAgo = 6; daysAgo >= 1; daysAgo--) {
     const day = new Date(now);
     day.setDate(day.getDate() - daysAgo);
     if (day.getDay() === 0 || day.getDay() === 6) continue;
     ids.forEach((id, index) => {
+      const task = (taskNumber) => TASKS[(daysAgo * 3 + index * 2 + taskNumber) % TASKS.length];
       const morning = new Date(day).setHours(9 + (index % 2), 0, 0, 0);
       const afternoon = new Date(day).setHours(14, 15 * index, 0, 0);
-      insertEntry.run(id, TASKS[task++ % TASKS.length], morning, morning + (2 + (index % 3)) * HOUR);
-      insertEntry.run(id, TASKS[task++ % TASKS.length], afternoon, afternoon + (90 + 20 * index) * MINUTE);
+      insertEntry.run(id, task(0), morning, morning + (2 + (index % 3)) * HOUR);
+      insertEntry.run(id, task(1), afternoon, afternoon + (90 + 20 * index) * MINUTE);
     });
   }
 
