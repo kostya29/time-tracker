@@ -201,15 +201,17 @@ function renderReport(report) {
     .map((employee) => h('div', { className: 'employee-report' }, h('h3', {}, employee.name), renderEntries(employee.entries)));
 
   const emptyNote = hasEntries ? [] : [h('p', { className: 'empty' }, 'Нет записей за выбранный период.')];
-  ui.report.replaceChildren(caption, summary, ...emptyNote, ...details);
+  ui.report.replaceChildren(caption, scrollable(summary), ...emptyNote, ...details);
 }
+
+const scrollable = (table) => h('div', { className: 'table-scroll' }, table);
 
 function renderEntries(entries) {
   const anyClipped = entries.some((entry) => entry.clipped);
   return h(
     'div',
     {},
-    h(
+    scrollable(h(
       'table',
       {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Задача'), h('th', {}, 'Начало'), h('th', {}, 'Конец'), h('th', {}, 'Время'))),
@@ -227,7 +229,7 @@ function renderEntries(entries) {
           ),
         ),
       ),
-    ),
+    )),
     anyClipped ? h('p', { className: 'muted' }, '* запись выходит за границы периода, учтено только время внутри него') : null,
   );
 }

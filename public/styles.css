@@ -74,6 +74,7 @@ h3 {
 input,
 select,
 button {
+  box-sizing: border-box;
   font: inherit;
   padding: 6px 10px;
   border: 1px solid var(--border);
@@ -82,7 +83,8 @@ button {
 
 input[name='name'],
 input[name='description'] {
-  flex: 1 1 220px;
+  flex: 1 1 160px;
+  min-width: 0;
 }
 
 /* Системная стрелка прижата к краю и не сдвигается отступом, поэтому рисуем свою */
@@ -101,6 +103,7 @@ button {
 }
 
 button.stop {
+  margin-left: auto;
   background: var(--danger);
   border-color: var(--danger);
 }
@@ -146,6 +149,11 @@ button.stop {
   font-weight: 600;
 }
 
+/* Если таблица всё же не помещается, она прокручивается сама, а не раздвигает страницу */
+.table-scroll {
+  overflow-x: auto;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -177,5 +185,42 @@ th:last-child {
 @media (max-width: 560px) {
   .employee {
     grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  /* Описание задачи — отдельной строкой, под ним счётчик и «Стоп» */
+  .timer-running .task {
+    flex-basis: 100%;
+  }
+
+  .report-form {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 12px;
+  }
+
+  .report-form label {
+    display: grid;
+    gap: 4px;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+
+  .report-form input,
+  .report-form select {
+    width: 100%;
+    color: var(--text);
+    font-size: 1rem;
+  }
+
+  .report-form .employee-filter,
+  .report-form button {
+    grid-column: 1 / -1;
+  }
+
+  th,
+  td {
+    padding: 6px 4px;
+    font-size: 0.9rem;
   }
 }
