@@ -85,6 +85,14 @@ input[name='description'] {
   flex: 1 1 220px;
 }
 
+/* Системная стрелка прижата к краю и не сдвигается отступом, поэтому рисуем свою */
+select {
+  appearance: none;
+  padding-right: 34px;
+  background: #fff url('chevron-down.svg') no-repeat right 12px center / 12px 8px;
+  cursor: pointer;
+}
+
 button {
   background: var(--accent);
   border-color: var(--accent);
