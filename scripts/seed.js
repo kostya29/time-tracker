@@ -66,5 +66,5 @@ try {
 }
 
 const entries = db.prepare('SELECT COUNT(*) AS count FROM time_entries').get().count;
-console.log(`Готово: ${EMPLOYEES.length} сотрудника, ${entries} записей в ${dbPath}`);
+console.log(`Готово. Сотрудников: ${EMPLOYEES.length}, записей: ${entries}. База: ${dbPath}`);
 db.close();
