@@ -21,6 +21,17 @@ test('даты: день перехода на летнее время длит�
   assert.equal(Date.parse(autumn.to) - Date.parse(autumn.from), 25 * HOUR);
 });
 
+test('даты: в поясе, где летнее время начинается в полночь, соседние дни стыкуются без перекрытия', (t) => {
+  process.env.TZ = 'Asia/Beirut';
+  t.after(() => {
+    process.env.TZ = 'Europe/Berlin';
+  });
+  const transitionDay = localDaysToPeriod('2026-03-29', '2026-03-29');
+  const nextDay = localDaysToPeriod('2026-03-30', '2026-03-30');
+  assert.equal(Date.parse(transitionDay.to) - Date.parse(transitionDay.from), 23 * HOUR);
+  assert.equal(transitionDay.to, nextDay.from);
+});
+
 test('даты: некорректный ввод даёт null', () => {
   assert.equal(localDaysToPeriod('', '2026-12-07'), null);
   assert.equal(localDaysToPeriod('2026-02-30', '2026-03-01'), null);

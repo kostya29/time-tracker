@@ -6,10 +6,13 @@
  * в день перехода на летнее или зимнее время они длятся 23 или 25 часов.
  */
 export function localDaysToPeriod(fromValue, toValue) {
-  const from = parseLocalDay(fromValue);
-  const to = parseLocalDay(toValue);
-  if (!from || !to) return null;
-  to.setDate(to.getDate() + 1);
+  const first = parseLocalDay(fromValue);
+  const last = parseLocalDay(toValue);
+  if (!first || !last) return null;
+  // Конец строится из компонентов даты, а не сдвигом уже созданной: если полночи нет (летнее время начинается
+  // в 00:00), new Date даёт 01:00, и сдвиг на день перенёс бы этот час в следующие сутки
+  const from = new Date(first.year, first.month - 1, first.day);
+  const to = new Date(last.year, last.month - 1, last.day + 1);
   return { from: from.toISOString(), to: to.toISOString() };
 }
 
@@ -30,7 +33,7 @@ function parseLocalDay(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '');
   if (!match) return null;
   const [year, month, day] = match.slice(1).map(Number);
-  const date = new Date(year, month - 1, day);
-  const isRealDate = date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
-  return isRealDate ? date : null;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const isRealDate = date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  return isRealDate ? { year, month, day } : null;
 }
