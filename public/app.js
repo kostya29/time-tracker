@@ -14,7 +14,8 @@ const ui = {
 
 let employees = [];
 let employeesLoadedAt = 0;
-let reportShown = false;
+let employeesRequest = 0;
+let reportQuery = null; // параметры показанного отчёта; null — отчёт ещё не показывали
 
 async function api(method, path, body) {
   const response = await fetch(path, {
@@ -43,20 +44,33 @@ function h(tag, attributes = {}, ...children) {
 // --- Сотрудники и таймеры ---
 
 async function loadEmployees() {
-  employees = await api('GET', '/api/employees');
+  // Обновления от действия и от возврата на вкладку могут прийти не по порядку: рисуем только самый свежий ответ
+  const request = ++employeesRequest;
+  const data = await api('GET', '/api/employees');
+  if (request !== employeesRequest) return;
+  employees = data;
   employeesLoadedAt = performance.now();
   renderEmployees();
   renderEmployeeOptions();
 }
 
 function renderEmployees() {
-  ui.employees.replaceChildren(...employees.map(renderEmployee));
+  // Список перерисовывается целиком, поэтому набранные, но не отправленные описания и фокус переносятся в новые строки
+  const drafts = new Map();
+  for (const input of ui.employees.querySelectorAll('input[name="description"]')) {
+    drafts.set(input.closest('.employee').dataset.id, input.value);
+  }
+  const focusedId = document.activeElement?.closest('.employee')?.dataset.id;
+
+  ui.employees.replaceChildren(...employees.map((employee) => renderEmployee(employee, drafts.get(String(employee.id)))));
   ui.noEmployees.hidden = employees.length > 0;
+  if (focusedId) ui.employees.querySelector(`.employee[data-id="${focusedId}"] .timer-form:not([hidden]) input`)?.focus();
   updateClocks();
 }
 
-function renderEmployee(employee) {
+function renderEmployee(employee, draft = '') {
   const item = ui.employeeTemplate.content.firstElementChild.cloneNode(true);
+  item.dataset.id = employee.id;
   item.querySelector('.employee-name').textContent = employee.name;
   const startForm = item.querySelector('.timer-form');
   const running = item.querySelector('.timer-running');
@@ -66,14 +80,19 @@ function renderEmployee(employee) {
     running.hidden = false;
     running.querySelector('.task').textContent = employee.activeEntry.description;
     running.querySelector('.clock').dataset.elapsed = employee.activeEntry.elapsedMs;
-    running.querySelector('.stop').addEventListener('click', () =>
-      changeTimer(() => api('POST', `/api/employees/${employee.id}/timer/stop`)),
+    const stopButton = running.querySelector('.stop');
+    stopButton.addEventListener('click', () =>
+      runAction(stopButton, () => api('POST', `/api/employees/${employee.id}/timer/stop`)),
     );
   } else {
+    startForm.elements.description.value = draft;
     startForm.addEventListener('submit', (event) => {
       event.preventDefault();
       const description = startForm.elements.description.value;
-      changeTimer(() => api('POST', `/api/employees/${employee.id}/timer/start`, { description }));
+      runAction(startForm.querySelector('button'), async () => {
+        await api('POST', `/api/employees/${employee.id}/timer/start`, { description });
+        startForm.reset();
+      });
     });
   }
   return item;
@@ -87,8 +106,12 @@ function updateClocks() {
   }
 }
 
-/** После действия с таймером состояние перечитывается всегда: при ошибке (например, таймер запущен в другой вкладке) тоже. */
-async function changeTimer(action) {
+/**
+ * Кнопка заблокирована до конца обновления, чтобы двойной клик не отправил запрос дважды.
+ * Состояние перечитывается всегда: при ошибке (например, таймер уже запущен в другой вкладке) тоже.
+ */
+async function runAction(button, action) {
+  button.disabled = true;
   showMessage('');
   try {
     await action();
@@ -96,27 +119,24 @@ async function changeTimer(action) {
     showMessage(error.message);
   }
   await refresh();
+  button.disabled = false;
 }
 
 async function refresh() {
   try {
     await loadEmployees();
-    if (reportShown) await loadReport();
+    if (reportQuery) await loadReport();
   } catch (error) {
     showMessage(error.message);
   }
 }
 
-ui.employeeForm.addEventListener('submit', async (event) => {
+ui.employeeForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  showMessage('');
-  try {
+  runAction(ui.employeeForm.querySelector('button'), async () => {
     await api('POST', '/api/employees', { name: ui.employeeForm.elements.name.value });
     ui.employeeForm.reset();
-  } catch (error) {
-    showMessage(error.message);
-  }
-  await refresh();
+  });
 });
 
 // --- Отчёт ---
@@ -131,22 +151,28 @@ function renderEmployeeOptions() {
   select.value = employees.some((employee) => String(employee.id) === selected) ? selected : '';
 }
 
-async function loadReport() {
+function readReportForm() {
   const { from, to, employeeId } = ui.reportForm.elements;
   const period = localDaysToPeriod(from.value, to.value);
   if (!period) throw new Error('Выберите даты «с» и «по»');
   const params = new URLSearchParams(period);
   if (employeeId.value) params.set('employeeId', employeeId.value);
-  renderReport(await api('GET', `/api/report?${params}`));
-  reportShown = true;
+  return params.toString();
+}
+
+// Обновления после действий с таймером повторяют уже показанный отчёт и не подхватывают неприменённые правки формы
+async function loadReport() {
+  renderReport(await api('GET', `/api/report?${reportQuery}`));
 }
 
 const formatTime = (ms) =>
   new Date(ms).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const formatDay = (ms) => new Date(ms).toLocaleDateString('ru-RU');
 
 function renderReport(report) {
+  const caption = h('p', { className: 'muted' }, `Период: ${formatDay(Date.parse(report.from))} — ${formatDay(Date.parse(report.to) - 1)}`);
   if (report.employees.length === 0) {
-    ui.report.replaceChildren(h('p', { className: 'empty' }, 'Сотрудников пока нет.'));
+    ui.report.replaceChildren(caption, h('p', { className: 'empty' }, 'Сотрудников пока нет.'));
     return;
   }
   const hasEntries = report.employees.some((employee) => employee.entries.length > 0);
@@ -175,7 +201,7 @@ function renderReport(report) {
     .map((employee) => h('div', { className: 'employee-report' }, h('h3', {}, employee.name), renderEntries(employee.entries)));
 
   const emptyNote = hasEntries ? [] : [h('p', { className: 'empty' }, 'Нет записей за выбранный период.')];
-  ui.report.replaceChildren(summary, ...emptyNote, ...details);
+  ui.report.replaceChildren(caption, summary, ...emptyNote, ...details);
 }
 
 function renderEntries(entries) {
@@ -210,8 +236,11 @@ ui.reportForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   showMessage('');
   try {
+    reportQuery = readReportForm();
     await loadReport();
   } catch (error) {
+    reportQuery = null;
+    ui.report.replaceChildren();
     showMessage(error.message);
   }
 });
@@ -231,6 +260,7 @@ async function init() {
   try {
     const config = await api('GET', '/api/config');
     ui.banner.hidden = !config.demo;
+    reportQuery = readReportForm();
     await loadEmployees();
     await loadReport();
   } catch (error) {
